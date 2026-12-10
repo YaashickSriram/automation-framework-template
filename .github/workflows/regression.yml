@@ -124,7 +124,7 @@ jobs:
           retention-days: 30
 
       - name: Package report for GitHub Pages
-        if: github.ref == 'refs/heads/main'
+        if: github.ref == 'refs/heads/main' && vars.PAGES_ENABLED == 'true'
         uses: actions/upload-pages-artifact@v3
         with:
           path: allure-report
@@ -132,7 +132,7 @@ jobs:
   publish:
     name: Publish report to GitHub Pages
     needs: report
-    if: always() && needs.report.result == 'success' && github.ref == 'refs/heads/main'
+    if: always() && needs.report.result == 'success' && github.ref == github.ref == 'refs/heads/main' && vars.PAGES_ENABLED == 'true'
     runs-on: ubuntu-24.04
     permissions:
       pages: write
