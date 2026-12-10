@@ -1,0 +1,52 @@
+# ====================================================================
+# Release — publishes a versioned copy of the framework
+# ====================================================================
+# Trigger: pushing a version tag, e.g.   git tag v1.0.0 && git push origin v1.0.0
+# Output:  a GitHub Release with a zip that other project teams download.
+#          Teams pin to a version (v1.0.0) instead of copying "whatever
+#          is on main today".
+# ====================================================================
+
+name: Release
+
+on:
+  push:
+    tags: ["v*.*.*"]
+
+permissions:
+  contents: write                     # required to create the release
+
+jobs:
+  release:
+    name: Publish ${{ github.ref_name }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      # Never release code that does not pass lint or collect cleanly
+      - name: Quality gate
+        run: |
+          pip install -r requirements.txt -r requirements-dev.txt
+          ruff check .
+          cp .env.example .env
+          pytest --collect-only -q
+
+      - name: Build release zip (tracked files only — no .env, no reports)
+        run: |
+          git archive --format=zip \
+            --prefix=automation-framework-template/ \
+            -o "automation-framework-template-${GITHUB_REF_NAME}.zip" HEAD
+
+      - name: Create GitHub release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "$GITHUB_REF_NAME" \
+            "automation-framework-template-${GITHUB_REF_NAME}.zip" \
+            --title "$GITHUB_REF_NAME" \
+            --generate-notes

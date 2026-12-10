@@ -1,0 +1,145 @@
+# ====================================================================
+# Regression — nightly schedule + manual "Run workflow" button
+# ====================================================================
+# Purpose: full coverage against a chosen environment.
+#   - Nightly:  regression suite against UAT
+#   - Manual:   pick environment (dev / uat / prod) and suite
+#   - prod:     pauses for approval (configured on the GitHub "prod"
+#               environment), so nobody runs tests on prod by accident
+# Output:  Allure report as an artifact, and published to GitHub Pages
+#          for scheduled runs and runs from main
+# ====================================================================
+
+name: Regression
+
+on:
+  schedule:
+    - cron: "30 20 * * *"            # 20:30 UTC = 02:00 IST, every day
+  workflow_dispatch:
+    inputs:
+      environment:
+        description: Target environment
+        type: choice
+        options: [dev, uat, prod]
+        default: uat
+      suite:
+        description: Test suite (pytest marker)
+        type: choice
+        options: [smoke, critical, regression]
+        default: regression
+
+# Never run two regressions against the same environment at once
+concurrency:
+  group: regression-${{ inputs.environment || 'uat' }}
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+env:
+  PYTHON_VERSION: "3.12"
+  BROWSER_CHANNEL: chromium
+  # Scheduled runs have no inputs, so fall back to the defaults
+  TARGET_ENV: ${{ inputs.environment || 'uat' }}
+  SUITE: ${{ inputs.suite || 'regression' }}
+
+jobs:
+  tests:
+    name: ${{ inputs.suite || 'regression' }} on ${{ inputs.environment || 'uat' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    # Picks the GitHub environment -> its own variables, secrets and rules
+    environment: ${{ inputs.environment || 'uat' }}
+    env:
+      APP_BASE_URL: ${{ vars.APP_BASE_URL }}
+      APP_STANDARD_USER: ${{ vars.APP_STANDARD_USER }}
+      APP_STANDARD_PASS: ${{ secrets.APP_STANDARD_PASS }}
+      APP_LOCKED_USER: ${{ vars.APP_LOCKED_USER }}
+      APP_LOCKED_PASS: ${{ secrets.APP_LOCKED_PASS }}
+      APP_PROBLEM_USER: ${{ vars.APP_PROBLEM_USER }}
+      APP_PROBLEM_PASS: ${{ secrets.APP_PROBLEM_PASS }}
+      APP_PERF_USER: ${{ vars.APP_PERF_USER }}
+      APP_PERF_PASS: ${{ secrets.APP_PERF_PASS }}
+      API_BASE_URL: ${{ vars.API_BASE_URL }}
+      API_KEY: ${{ secrets.API_KEY }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ env.PYTHON_VERSION }}
+          cache: pip
+
+      - name: Install dependencies
+        run: pip install -r requirements.txt
+
+      - name: Install Chromium and its system libraries
+        run: playwright install --with-deps chromium
+
+      - name: Run ${{ env.SUITE }} suite on ${{ env.TARGET_ENV }}
+        run: pytest -m "$SUITE" --env="$TARGET_ENV" -n 2
+
+      - name: Upload Allure results
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: allure-results
+          path: reports/allure-results
+          retention-days: 14
+
+      - name: Upload failure screenshots
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: failure-screenshots
+          path: reports/screenshots
+          retention-days: 14
+
+  report:
+    name: Build Allure report
+    needs: tests
+    if: always()
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: allure-results
+          path: allure-results
+
+      - name: Install Allure CLI
+        run: |
+          curl -sSL -o allure.tgz https://github.com/allure-framework/allure2/releases/download/2.39.0/allure-2.39.0.tgz
+          tar -xzf allure.tgz
+          echo "$PWD/allure-2.39.0/bin" >> "$GITHUB_PATH"
+
+      - name: Generate report
+        run: allure generate allure-results --output allure-report --clean
+
+      - name: Upload report as artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: allure-report
+          path: allure-report
+          retention-days: 30
+
+      - name: Package report for GitHub Pages
+        if: github.ref == 'refs/heads/main'
+        uses: actions/upload-pages-artifact@v3
+        with:
+          path: allure-report
+
+  publish:
+    name: Publish report to GitHub Pages
+    needs: report
+    if: always() && needs.report.result == 'success' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    permissions:
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deploy.outputs.page_url }}
+    steps:
+      - id: deploy
+        uses: actions/deploy-pages@v4

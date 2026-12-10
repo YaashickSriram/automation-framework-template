@@ -1,0 +1,13 @@
+# Ruff — linter configuration used locally and by the CI "lint" job.
+# Start with rules that catch real bugs; tighten the set as the team matures.
+
+line-length = 100
+target-version = "py311"
+extend-exclude = ["venv", "reports"]
+
+[lint]
+select = [
+    "E4", "E7", "E9",  # pycodestyle: syntax and statement errors
+    "F",               # pyflakes: undefined names, unused imports/variables
+    "I",               # isort: consistent import ordering
+]

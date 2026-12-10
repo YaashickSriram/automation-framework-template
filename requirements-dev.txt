@@ -1,0 +1,2 @@
+# Development tools — used locally and by the CI lint job
+ruff==0.16.9

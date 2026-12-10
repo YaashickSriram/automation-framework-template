@@ -1,0 +1,159 @@
+# ====================================================================
+# CI — runs on every pull request and every push to main
+# ====================================================================
+# Purpose: fast feedback. Catch broken code before it is merged.
+# Stages:  lint  ->  api tests + ui smoke (in parallel)  ->  report
+# Target:  always the "dev" environment
+# ====================================================================
+
+name: CI
+
+on:
+  pull_request:
+    branches: [main]
+  push:
+    branches: [main]
+
+# A newer push to the same branch cancels the older, now-useless run
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+# Shared across all test jobs. Non-secret values come from GitHub
+# "variables"; passwords and keys come from GitHub "secrets".
+env:
+  PYTHON_VERSION: "3.12"
+  BROWSER_CHANNEL: chromium          # Edge is not installed on Linux runners
+
+jobs:
+  # ── Stage 1: Lint ──────────────────────────────────────────────
+  lint:
+    name: Lint
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ env.PYTHON_VERSION }}
+
+      - name: Install linter
+        run: pip install -r requirements-dev.txt
+
+      - name: Run ruff
+        run: ruff check .
+
+  # ── Stage 2a: API tests (no browser needed) ────────────────────
+  api-tests:
+    name: API tests
+    needs: lint
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    environment: dev
+    env:
+      API_BASE_URL: ${{ vars.API_BASE_URL }}
+      API_KEY: ${{ secrets.API_KEY }}
+      APP_BASE_URL: ${{ vars.APP_BASE_URL }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ env.PYTHON_VERSION }}
+          cache: pip
+
+      - name: Install dependencies
+        run: pip install -r requirements.txt
+
+      - name: Run API tests
+        run: pytest -m api --env=dev
+
+      - name: Upload Allure results
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: allure-results-api
+          path: reports/allure-results
+          retention-days: 7
+
+  # ── Stage 2b: UI smoke tests ───────────────────────────────────
+  ui-smoke:
+    name: UI smoke tests
+    needs: lint
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    environment: dev
+    env:
+      APP_BASE_URL: ${{ vars.APP_BASE_URL }}
+      APP_STANDARD_USER: ${{ vars.APP_STANDARD_USER }}
+      APP_STANDARD_PASS: ${{ secrets.APP_STANDARD_PASS }}
+      APP_LOCKED_USER: ${{ vars.APP_LOCKED_USER }}
+      APP_LOCKED_PASS: ${{ secrets.APP_LOCKED_PASS }}
+      API_BASE_URL: ${{ vars.API_BASE_URL }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ env.PYTHON_VERSION }}
+          cache: pip
+
+      - name: Install dependencies
+        run: pip install -r requirements.txt
+
+      - name: Install Chromium and its system libraries
+        run: playwright install --with-deps chromium
+
+      - name: Run UI smoke tests
+        run: pytest -m "smoke and not api" --env=dev
+
+      - name: Upload Allure results
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: allure-results-ui
+          path: reports/allure-results
+          retention-days: 7
+
+      - name: Upload failure screenshots
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: failure-screenshots
+          path: reports/screenshots
+          retention-days: 7
+
+  # ── Stage 3: Combine results into one Allure report ────────────
+  report:
+    name: Allure report
+    needs: [api-tests, ui-smoke]
+    if: always()                       # build the report even when tests fail
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Download all Allure results
+        uses: actions/download-artifact@v4
+        with:
+          pattern: allure-results-*
+          path: allure-results
+          merge-multiple: true
+
+      - name: Install Allure CLI
+        run: |
+          curl -sSL -o allure.tgz https://github.com/allure-framework/allure2/releases/download/2.39.0/allure-2.39.0.tgz
+          tar -xzf allure.tgz
+          echo "$PWD/allure-2.39.0/bin" >> "$GITHUB_PATH"
+
+      - name: Generate report
+        run: allure generate allure-results --output allure-report --clean
+
+      - name: Upload report
+        uses: actions/upload-artifact@v4
+        with:
+          name: allure-report
+          path: allure-report
+          retention-days: 14
