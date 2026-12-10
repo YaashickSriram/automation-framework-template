@@ -46,7 +46,7 @@ env:
 jobs:
   tests:
     name: ${{ inputs.suite || 'regression' }} on ${{ inputs.environment || 'uat' }}
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     timeout-minutes: 45
     # Picks the GitHub environment -> its own variables, secrets and rules
     environment: ${{ inputs.environment || 'uat' }}
@@ -99,7 +99,7 @@ jobs:
     name: Build Allure report
     needs: tests
     if: always()
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     timeout-minutes: 10
     steps:
       - uses: actions/download-artifact@v4
@@ -133,7 +133,7 @@ jobs:
     name: Publish report to GitHub Pages
     needs: report
     if: always() && needs.report.result == 'success' && github.ref == 'refs/heads/main'
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     permissions:
       pages: write
       id-token: write

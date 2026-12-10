@@ -32,7 +32,7 @@ jobs:
   # ── Stage 1: Lint ──────────────────────────────────────────────
   lint:
     name: Lint
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     timeout-minutes: 5
     steps:
       - uses: actions/checkout@v4
@@ -51,7 +51,7 @@ jobs:
   api-tests:
     name: API tests
     needs: lint
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     timeout-minutes: 10
     environment: dev
     env:
@@ -84,7 +84,7 @@ jobs:
   ui-smoke:
     name: UI smoke tests
     needs: lint
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     timeout-minutes: 20
     environment: dev
     env:
@@ -132,7 +132,7 @@ jobs:
     name: Allure report
     needs: [api-tests, ui-smoke]
     if: always()                       # build the report even when tests fail
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     timeout-minutes: 10
     steps:
       - name: Download all Allure results
